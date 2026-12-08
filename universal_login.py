@@ -1,21 +1,4 @@
-r"""
-universal_login.py - open ANY Windows app, fill username / password / CAPTCHA, click Login.
 
-Usage:
-  uv run universal_login.py "C:\path\to\app.exe" --user USER
-  uv run universal_login.py "C:\path\to\app.exe" --user USER --learn   (re-teach the fields)
-Password: --password, or env var APP_PASS, or typed at the prompt (hidden).
-Works with .exe, .lnk, .bat and .ps1 paths.
-
-How it works:
-  1. Starts the app and waits for a new window that contains text boxes.
-  2. Auto-detects username, password, CAPTCHA image + box, Refresh and Login buttons.
-     Anything it can't find, it asks you to point at with the mouse ONCE and saves
-     to profiles/<app>.json. Next runs are fully automatic.
-  3. Reads the CAPTCHA with Tesseract, logs in, retries on a wrong CAPTCHA, and
-     stops at once on a wrong username/password (avoids account lockout).
-No passwords are saved in the profile.
-"""
 import argparse
 import ctypes
 import ctypes.wintypes
