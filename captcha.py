@@ -1,7 +1,11 @@
 """
-CAPTCHA OCR + Notepad automation (practice script).
-Windows only. Keep captcha.docx in the same folder.
-Run:  uv run captcha.py
+CAPTCHA OCR helpers (Tesseract).  Windows only.
+
+Reusable from other scripts:
+    from captcha import solve_captcha_image      # OCR a PIL image  -> text
+    from captcha import read_captcha             # OCR an image file -> text
+
+Run standalone (the Notepad demo):  uv run captcha.py
 """
 import os
 import sys
@@ -31,6 +35,8 @@ TESSDATA_DIR = os.path.join(TESSERACT_DIR, "tessdata")
 ALLOWED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 THRESHOLD = 140          # 0-255; tune if OCR is wrong, or set None to skip
 
+_tesseract_ready = False
+
 
 # --- 2. TESSERACT SETUP (fixes the tessdata error) ---
 def setup_tesseract():
@@ -43,7 +49,48 @@ def setup_tesseract():
     print(f"✅ Tesseract {pytesseract.get_tesseract_version()} ready")
 
 
-# --- 3. IMAGE EXTRACTION ---
+def _ensure_tesseract():
+    """Run setup once, so callers don't have to remember to."""
+    global _tesseract_ready
+    if not _tesseract_ready:
+        setup_tesseract()
+        _tesseract_ready = True
+
+
+# --- 3. OCR (reusable core) ---
+def solve_captcha_image(img):
+    """
+    OCR a PIL.Image captcha and return the cleaned text.
+    This is the function the automation calls when a captcha is detected.
+    """
+    _ensure_tesseract()
+    img = img.convert("L")                                      # grayscale
+    img = ImageOps.autocontrast(img)
+    w, h = img.size
+    img = img.resize((w * 3, h * 3), Image.Resampling.LANCZOS)  # upscale
+    if THRESHOLD is not None:
+        img = img.point(lambda p: 255 if p > THRESHOLD else 0)  # black & white
+    try:
+        img.save(PROCESSED_IMAGE)                               # inspect what OCR sees
+    except Exception:
+        pass
+
+    config = f"--psm 8 -c tessedit_char_whitelist={ALLOWED}"    # single word, whitelist
+    raw = pytesseract.image_to_string(img, config=config)
+    return "".join(c for c in raw if c in ALLOWED)
+
+
+def read_captcha(image_path):
+    """OCR a captcha image file (convenience wrapper around solve_captcha_image)."""
+    print("🔍 Reading CAPTCHA with OCR...")
+    text = solve_captcha_image(Image.open(image_path))
+    print(f"   -> OCR Result: {text!r}")
+    if not text:
+        raise RuntimeError(f"OCR returned nothing - check {PROCESSED_IMAGE}")
+    return text
+
+
+# --- 4. IMAGE EXTRACTION (for the standalone docx demo) ---
 def extract_image_from_docx(docx_path, output_path):
     print(f"📄 Extracting image from {os.path.basename(docx_path)}...")
     with zipfile.ZipFile(docx_path) as docx:
@@ -56,27 +103,7 @@ def extract_image_from_docx(docx_path, output_path):
     print("   -> Image extracted")
 
 
-# --- 4. OCR ---
-def read_captcha(image_path):
-    print("🔍 Reading CAPTCHA with OCR...")
-    img = Image.open(image_path).convert("L")                 # grayscale
-    img = ImageOps.autocontrast(img)
-    w, h = img.size
-    img = img.resize((w * 3, h * 3), Image.Resampling.LANCZOS)  # upscale
-    if THRESHOLD is not None:
-        img = img.point(lambda p: 255 if p > THRESHOLD else 0)  # black & white
-    img.save(PROCESSED_IMAGE)
-
-    config = f"--psm 8 -c tessedit_char_whitelist={ALLOWED}"   # no quotes, no paths
-    raw = pytesseract.image_to_string(img, config=config)
-    text = "".join(c for c in raw if c in ALLOWED)
-    print(f"   -> OCR Result: {text!r}")
-    if not text:
-        raise RuntimeError(f"OCR returned nothing - check {PROCESSED_IMAGE}")
-    return text
-
-
-# --- 5. NOTEPAD HELPERS ---
+# --- 5. NOTEPAD HELPERS (standalone demo only) ---
 def to_keys(text):
     """Make text safe for type_keys: escape special chars, newline -> ENTER."""
     out = []
@@ -143,9 +170,8 @@ def write_to_notepad(text):
     win.close()
 
 
-# --- MAIN ---
+# --- MAIN (standalone demo) ---
 def main():
-    setup_tesseract()
     extract_image_from_docx(DOCX_FILE, EXTRACTED_IMAGE)
     captcha_text = read_captcha(EXTRACTED_IMAGE)
 

@@ -7,54 +7,43 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
-# Load environment 
+# Load environment variables
 load_dotenv()
-
-# Get credentials
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
 def send_telegram_alert(message: str, screenshot_path: str = None):
     """Send a text alert (and optional screenshot) to Telegram."""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        print("⚠️  Telegram credentials missing. Skipping alert.")
+        print("⚠️  Telegram credentials missing.")
         return
-
     try:
         url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
         requests.post(url, data={"chat_id": TELEGRAM_CHAT_ID, "text": message}, timeout=10)
-
         if screenshot_path and os.path.exists(screenshot_path):
             url_photo = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
             with open(screenshot_path, "rb") as photo:
-                requests.post(
-                    url_photo,
-                    data={"chat_id": TELEGRAM_CHAT_ID, "caption": "Screenshot at failure"},
-                    files={"photo": photo},
-                    timeout=15,
-                )
+                requests.post(url_photo, data={"chat_id": TELEGRAM_CHAT_ID, "caption": "Screenshot at failure"}, files={"photo": photo}, timeout=15)
         print("📨 Telegram alert sent.")
     except Exception as e:
         print(f"⚠️  Could not send Telegram alert: {e}")
 
 def attempt_login(driver, username: str, password: str) -> bool:
     """Fill in the form and return True if login succeeded."""
-    WebDriverWait(driver, 10).until(
-        EC.presence_of_element_located((By.ID, "username"))
-    ).send_keys(username)
-    print("4. Typed username.")
-
-    driver.find_element(By.ID, "password").send_keys(password)
-    print("5. Typed password.")
-
+    
+    # Wait for fields to be interactable (returns immediately if already loaded)
+    username_field = WebDriverWait(driver, 5).until(EC.element_to_be_clickable((By.ID, "username")))
+    username_field.send_keys(username)
+    
+    password_field = driver.find_element(By.ID, "password")
+    password_field.send_keys(password)
+    
     driver.find_element(By.CSS_SELECTOR, "button[type='submit']").click()
-    print("6. Clicked login.")
+    print("   Submitted login form...")
 
-    print("7. Waiting for flash message...")
-    flash = WebDriverWait(driver, 10).until(
-        EC.presence_of_element_located((By.CSS_SELECTOR, ".flash"))
-    )
-    print(f"   Flash: {flash.text.strip()}")
+    # Wait for the flash message (success or error) to appear
+    flash = WebDriverWait(driver, 5).until(EC.presence_of_element_located((By.CSS_SELECTOR, ".flash")))
+    print(f"   Flash message: {flash.text.strip()}")
 
     return "You logged into a secure area!" in flash.text
 
@@ -62,19 +51,22 @@ driver = None
 try:
     print("1. Starting the automated login process...")
     driver = webdriver.Chrome() 
-    print("2. Browser opened successfully.")
+    print("2. Browser opened.")
 
     driver.get("https://the-internet.herokuapp.com/login")
     print("3. Navigated to the login page.")
 
     username = "tomsmith"
-    password = "SuperSecretPassword!" # Try changing this to "WrongPassword!" to test the alert
-
+    
+    # 🛑 TRY THIS: Change this to "WrongPassword!" to test the failure alert & auto-exit
+    # password = "SuperSecretPassword!" 
+    password='rest123'
     login_ok = attempt_login(driver, username, password)
 
     if login_ok:
         print("✅ Login Successful!")
     else:
+        # FAILURE PATH: Send alert, save screenshot, and exit immediately
         print("❌ Login failed. Sending alert to Telegram...")
         shot = "login_failure.png"
         driver.save_screenshot(shot)
@@ -82,30 +74,11 @@ try:
         send_telegram_alert(
             f"❌ Login FAILED on the-internet.herokuapp.com/login\n"
             f"Username: {username}\n"
-            f"Please provide a new password manually.",
+            f"Action required: Please update the password in the script.",
             screenshot_path=shot,
         )
-
-        # Manual password upload from console
-        new_password = input("🔐 Enter the NEW password manually: ").strip()
-        if new_password:
-            print("🔄 Retrying login with the manually uploaded password...")
-            driver.get("https://the-internet.herokuapp.com/login")
-            login_ok = attempt_login(driver, username, new_password)
-
-            if login_ok:
-                print("✅ Login Successful with manual password!")
-            else:
-                print("❌ Login STILL failed with the manual password.")
-                driver.save_screenshot("login_failure_retry.png")
-                send_telegram_alert(
-                    "❌ Retry with manually uploaded password also FAILED.",
-                    screenshot_path="login_failure_retry.png",
-                )
-        else:
-            print("ℹ️  No password entered — skipping retry.")
-
-    input("Press Enter to close the browser...")
+        print("🛑 Exiting script due to failure.")
+        exit() # Exit the script immediately
 
 except Exception as e:
     print("\n❌ AN ERROR OCCURRED:")
@@ -118,7 +91,10 @@ except Exception as e:
         except Exception:
             pass
     send_telegram_alert(f"🚨 Script error on login page:\n{e}", screenshot_path=shot)
+    exit() # Exit the script immediately on exception
 
 finally:
+    # This ensures the browser ALWAYS closes, even if we exit()
     if driver:
         driver.quit()
+        print("Browser closed.")
