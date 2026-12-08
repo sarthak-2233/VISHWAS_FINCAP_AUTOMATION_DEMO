@@ -1,0 +1,12 @@
+# Environments
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Selenium artifacts
+*.png
+chromedriver.exe
+
+src
