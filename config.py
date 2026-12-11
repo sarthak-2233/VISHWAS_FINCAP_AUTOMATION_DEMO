@@ -33,6 +33,7 @@ WEB_PASSWORD       = "cdsl@123"     # Screen 3
 PAUSE               = 1.0           # seconds between steps (raise to watch it)
 MAX_CAPTCHA_TRIES   = 1             # automatic OCR attempts before asking a human
 MANUAL_WAIT_SECONDS = 7200          # after OCR fails, wait this long for manual entry (2 hours)
+SCHEDULE_MINUTES    = 30            # re-run the whole web flow every N minutes (0 = run once)
 
 # pre-filled, read-only fields on Screen 3 (skipped when locating editable boxes)
 READONLY_VALUES    = ("VIBHANSHU456", "74200")
