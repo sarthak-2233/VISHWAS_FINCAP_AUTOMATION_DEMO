@@ -29,23 +29,32 @@ OUTPUT_DIR = Path(__file__).resolve().parent / "output"
 OUTPUT_DIR.mkdir(exist_ok=True)
 
 
+def report_folder(module_id, report_id):
+    """A separate folder per report type: output/<module>_<report>/"""
+    d = OUTPUT_DIR / f"{module_id}_{report_id}"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def write_setup_success(module_id, report_id):
-    """Small confirmation file written when Report Setup commits."""
-    f = OUTPUT_DIR / f"setup_{module_id}_{report_id}.txt"
+    """Small confirmation file written (in this report's folder) when Report Setup commits."""
+    d = report_folder(module_id, report_id)
+    f = d / "setup_success.txt"
     f.write_text(
         f"REPORT SETUP SUCCESS\nModule ID: {module_id}\nReport ID: {report_id}\n"
         f"Time: {datetime.now():%Y-%m-%d %H:%M:%S}\n", encoding="utf-8")
-    print(f"   📄 setup confirmation: output/{f.name}")
+    print(f"   📄 setup confirmation: output/{module_id}_{report_id}/{f.name}")
 
 
 def write_download_file(module_id, report_id):
-    """The 'downloaded' report file written at the Download step."""
+    """The 'downloaded' report file written into this report's own folder."""
+    d = report_folder(module_id, report_id)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    f = OUTPUT_DIR / f"report_{module_id}_{report_id}_{ts}.txt"
+    f = d / f"report_{ts}.txt"
     f.write_text(
         f"DOWNLOADED REPORT (demo)\nModule ID: {module_id}\nReport ID: {report_id}\n"
         f"Downloaded: {datetime.now():%Y-%m-%d %H:%M:%S}\n", encoding="utf-8")
-    print(f"   💾 downloaded file: output/{f.name}")
+    print(f"   💾 downloaded file: output/{module_id}_{report_id}/{f.name}")
 
 
 def save_report_params(module_id, report_id):
