@@ -10,8 +10,15 @@ LOGIN_FLAG = os.path.join(tempfile.gettempdir(), "cdsl_login_success.flag")
 
 # --- web (CDAS Report Setup) automation ---
 CDAS_HOME_PATH = r"C:\Users\vishwas\Desktop\CODE BASE\CDSL\Cdsl demo app\cdas_home.html"
-WEB_MODULE_ID  = "RPT"     # value typed into Module ID
-WEB_REPORT_ID  = "7420"    # value typed into Report ID
+WEB_MODULE_ID  = "RPT"     # default single values (used if REPORTS is empty)
+WEB_REPORT_ID  = "7420"
+
+# reports to process: the flow loops through ALL of these (Setup -> Download each)
+REPORTS = [
+    {"module_id": "RPT", "report_id": "7420"},
+    {"module_id": "BO",  "report_id": "1001"},
+    {"module_id": "DP",  "report_id": "2002"},
+]
 
 # shared with report_download_app.py so Report Download shows the SAME Module/Report ID
 REPORT_PARAMS_FILE = os.path.join(tempfile.gettempdir(), "cdsl_report_params.json")

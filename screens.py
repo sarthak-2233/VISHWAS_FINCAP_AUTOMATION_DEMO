@@ -192,7 +192,7 @@ def login_with_captcha(app, dlg, web_pwd) -> bool:
     for tryi in range(1, MAX_CAPTCHA_TRIES + 1):
         cap_img = dlg.child_window(title="CaptchaImage")
         cap_img.wait("exists", timeout=5)
-        guess = solve_captcha_image(cap_img.capture_as_image()).upper()
+        guess = solve_captcha_image(cap_img.capture_as_image())   # keep case (case-sensitive)
         print(f"   Screen 3: OCR try {tryi}/{MAX_CAPTCHA_TRIES} -> '{guess}'")
 
         cap_field.set_edit_text(guess)

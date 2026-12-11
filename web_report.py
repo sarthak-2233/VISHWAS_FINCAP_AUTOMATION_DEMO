@@ -11,6 +11,7 @@ import os
 import json
 import time
 from pathlib import Path
+from datetime import datetime
 
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -18,9 +19,33 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
 from config import (CDAS_HOME_PATH, WEB_MODULE_ID, WEB_REPORT_ID,
-                    REPORT_PARAMS_FILE, REPORT_DOWNLOAD_APP)
+                    REPORT_PARAMS_FILE, REPORT_DOWNLOAD_APP, REPORTS)
+from dialogs import handle_dialog   # auto-handles popups by text -> button
 
 WEB_PAUSE = 2.0   # seconds between steps so you can watch (raise to slow it further)
+
+# proof files land here so you can see each step worked
+OUTPUT_DIR = Path(__file__).resolve().parent / "output"
+OUTPUT_DIR.mkdir(exist_ok=True)
+
+
+def write_setup_success(module_id, report_id):
+    """Small confirmation file written when Report Setup commits."""
+    f = OUTPUT_DIR / f"setup_{module_id}_{report_id}.txt"
+    f.write_text(
+        f"REPORT SETUP SUCCESS\nModule ID: {module_id}\nReport ID: {report_id}\n"
+        f"Time: {datetime.now():%Y-%m-%d %H:%M:%S}\n", encoding="utf-8")
+    print(f"   📄 setup confirmation: output/{f.name}")
+
+
+def write_download_file(module_id, report_id):
+    """The 'downloaded' report file written at the Download step."""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    f = OUTPUT_DIR / f"report_{module_id}_{report_id}_{ts}.txt"
+    f.write_text(
+        f"DOWNLOADED REPORT (demo)\nModule ID: {module_id}\nReport ID: {report_id}\n"
+        f"Downloaded: {datetime.now():%Y-%m-%d %H:%M:%S}\n", encoding="utf-8")
+    print(f"   💾 downloaded file: output/{f.name}")
 
 
 def save_report_params(module_id, report_id):
@@ -57,31 +82,37 @@ def fill_and_ok(driver, module_id, report_id):
     time.sleep(WEB_PAUSE)
     # date field is prefilled to today and read-only
     driver.find_element(By.ID, "okBtn").click()
-    WebDriverWait(driver, 15).until(EC.visibility_of_element_located((By.ID, "boChk")))
+    WebDriverWait(driver, 15).until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#boRows .boChk")))
     save_report_params(module_id, report_id)   # carry these to the Report Download app
     print(f"   Web 3: filled Module '{module_id}' / Report '{report_id}', clicked OK.")
     time.sleep(WEB_PAUSE)
 
 
 def tick_bo_and_commit(driver):
-    driver.find_element(By.ID, "boChk").click()
-    print("   Web 4: BO checkbox ticked.")
+    # multiple BO rows may appear — select the one with the LATEST 'Generated' time
+    rows = driver.find_elements(By.CSS_SELECTOR, "#boRows tr")
+    latest_row, latest_t = None, ""
+    for r in rows:
+        try:
+            t = r.find_element(By.CSS_SELECTOR, ".boTime").text.strip()
+        except Exception:
+            continue
+        if t > latest_t:                 # 'YYYY-MM-DD HH:MM:SS' sorts correctly as text
+            latest_t, latest_row = t, r
+    if latest_row is None:
+        raise RuntimeError("No BO rows found to select.")
+    latest_row.find_element(By.CSS_SELECTOR, ".boChk").click()
+    print(f"   Web 4: selected LATEST BO (generated {latest_t}).")
     time.sleep(WEB_PAUSE)
 
     driver.find_element(By.XPATH, "//button[normalize-space()='Commit']").click()
     print("   Web 5: clicked Commit.")
+    time.sleep(WEB_PAUSE)        # let the Yes/No confirm be visible
 
-    # accept whatever dialogs appear (the 'Are you sure?' confirm, then the 'Committed' alert)
-    for _ in range(3):
-        try:
-            WebDriverWait(driver, 5).until(EC.alert_is_present())
-            alert = driver.switch_to.alert
-            txt = alert.text
-            alert.accept()
-            print(f"      accepted dialog: {txt[:45]}")
-            time.sleep(0.6)
-        except Exception:
-            break   # no more dialogs
+    # a Yes/No confirmation appears -> click Yes
+    WebDriverWait(driver, 10).until(EC.element_to_be_clickable((By.ID, "confirmYes"))).click()
+    print("   Web 5b: clicked 'Yes' on the confirm.")
+    time.sleep(WEB_PAUSE)
 
     # best-effort: confirm we're back on the home grid (don't hard-fail if not)
     try:
@@ -112,7 +143,8 @@ def open_report_download(driver):
     print("   Web 9: clicked 'Open' -> launching Report Download.")
     time.sleep(WEB_PAUSE)
 
-    driver.switch_to.window(main)   # back to home; leave the 'Launching...' tab as-is
+    driver.close()                  # close the popup tab (keeps tabs clean when looping)
+    driver.switch_to.window(main)   # back to home
 
 
 def download_report_desktop(module_id, report_id):
@@ -128,7 +160,7 @@ def download_report_desktop(module_id, report_id):
         return
 
     proc = subprocess.Popen(
-        [sys.executable, REPORT_DOWNLOAD_APP, "--module", module_id, "--report", report_id],
+        [sys.executable, REPORT_DOWNLOAD_APP],   # no prefill — we type the IDs below
         stderr=subprocess.PIPE, text=True,
     )
     time.sleep(3)
@@ -149,7 +181,42 @@ def download_report_desktop(module_id, report_id):
     dlg.wait("visible ready", timeout=15)
     dlg.set_focus()
     time.sleep(WEB_PAUSE)
-    print(f"   Desktop: Report Download opened (Module {module_id}, Report {report_id}).")
+    print("   Desktop: Report Download opened.")
+
+    # locate Module ID + Report ID (editable fields, NOT the DP ID or the date fields),
+    # clear them, then TYPE the values — visible, and works whether or not the app prefilled.
+    MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    def _value(e):
+        try:
+            return (e.window_text() or "").strip()
+        except Exception:
+            return ""
+
+    targets = []
+    for e in dlg.descendants(control_type="Edit"):
+        v = _value(e)
+        if v == "74200":                      # DP ID (read-only)
+            continue
+        if any(m in v for m in MONTHS):        # Business Date From / To
+            continue
+        targets.append(e)
+
+    if len(targets) >= 2:
+        for field, value, label in ((targets[0], module_id, "Module"),
+                                    (targets[1], report_id, "Report")):
+            try:
+                field.set_edit_text("")        # clear first so you can SEE it type
+                time.sleep(0.4)
+                field.set_edit_text(value)
+                time.sleep(WEB_PAUSE)
+                print(f"   Desktop: typed {label} ID '{value}'.")
+            except Exception as e:
+                print(f"   ❌ Could not type into {label} field (COM {e}).")
+                print("      That field is READ-ONLY. Update report_download_app.py in the")
+                print("      'Cdsl demo app' folder so Module/Report use field(\"\", readonly=False, ...).")
+    else:
+        print(f"   ⚠️ expected 2 fields (Module, Report), found {len(targets)} — check the window.")
 
     # click Download (UIA invoke, fallback to click)
     btn = dlg.child_window(title="Download", control_type="Button")
@@ -160,34 +227,46 @@ def download_report_desktop(module_id, report_id):
     print("   Desktop: clicked Download.")
     time.sleep(WEB_PAUSE)
 
-    # dismiss the 'Download Complete' confirmation
+    # handle whatever popup(s) appear automatically (e.g. 'Download Complete' -> OK)
+    handle_dialog(timeout=15)
+    write_download_file(module_id, report_id)      # proof: report downloaded
+
+    # close the app so the next report starts fresh
     try:
-        done = app.window(title="Download Complete")
-        if done.exists(timeout=10):
-            done.child_window(title="OK", control_type="Button").click_input()
-            print("   Desktop: download confirmed.")
+        dlg.child_window(title="Cancel", control_type="Button").invoke()
     except Exception:
-        pass
+        try:
+            dlg.close()
+        except Exception:
+            pass
+    print("   Desktop: Report Download closed.")
 
 
-def run(module_id=None, report_id=None, keep_open=True):
-    """Full flow: Report Setup -> Report Download. Returns True on success."""
-    module_id = module_id or WEB_MODULE_ID
-    report_id = report_id or WEB_REPORT_ID
+def process_one_report(driver, module_id, report_id):
+    """One full cycle: Report Setup -> Report Download for a single Module/Report ID."""
+    # --- Report Setup ---
+    open_report_setup(driver)
+    fill_and_ok(driver, module_id, report_id)
+    tick_bo_and_commit(driver)
+    write_setup_success(module_id, report_id)      # proof: setup committed
+    print("   Report Setup committed.")
+    # --- Report Download (same Module/Report ID) ---
+    open_report_download(driver)
+    download_report_desktop(module_id, report_id)
+
+
+def run(reports=None, keep_open=True):
+    """Loop over every report in REPORTS: Setup -> Download for each. Returns True on success."""
+    reports = reports or REPORTS or [{"module_id": WEB_MODULE_ID, "report_id": WEB_REPORT_ID}]
 
     driver = open_cdas_home()
     try:
-        # --- Report Setup ---
-        open_report_setup(driver)
-        fill_and_ok(driver, module_id, report_id)
-        tick_bo_and_commit(driver)
-        print("✅ Report Setup completed.")
-
-        # --- Report Download (same Module/Report ID) ---
-        open_report_download(driver)
-        download_report_desktop(module_id, report_id)
-        print("✅ Report Download completed.")
-
+        for i, rep in enumerate(reports, 1):
+            module_id, report_id = rep["module_id"], rep["report_id"]
+            print(f"\n=== Report {i}/{len(reports)}: Module '{module_id}', Report '{report_id}' ===")
+            process_one_report(driver, module_id, report_id)
+            print(f"   ✅ Report {i} done.")
+        print("\n✅ All reports processed.")
         if keep_open:
             input("Press Enter to close the browser...")
         return True
